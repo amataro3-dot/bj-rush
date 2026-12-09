@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>BJ RUSH｜Muddy's Games</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="theme-color" content="#2b1a10">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Muddy's Games">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=1">
+</head><body>
+<!-- ルームに入る画面 -->
+<section id="home" class="page">
+ <p class="langs" id="langs"></p>
+ <h1 class="neon">BJ RUSH</h1><div class="kana" data-t>バスジャムラッシュ</div>
+ <div class="box"><p class="lbl" data-t>なまえ</p><input id="nm" class="in" maxlength="10" autocomplete="off"></div>
+ <div class="box"><p class="sec" data-t>👥 みんなで対戦(最大8人)</p>
+  <button id="mk" class="btn red" style="margin-bottom:8px" data-t>ルームを作る</button>
+  <div class="row"><input id="rid" class="in" maxlength="4" inputmode="numeric" data-ph="ルーム番号"><button id="jn" class="btn wh" data-t>入る</button></div>
+ </div>
+ <div class="box"><p class="sec" data-t>🚌 ひとりで練習</p>
+  <p class="st" data-t>むずかしさ</p><div class="seg" id="sd"></div>
+  <p class="st" data-t>長さ</p><div class="seg" id="sl"></div>
+  <div class="row" style="margin-bottom:8px"><input id="scode" class="in" maxlength="10" autocomplete="off" data-ph="盤面の番号(なしで新しい盤面)"></div>
+  <button id="play" class="btn red" style="margin-bottom:10px" data-t>▶ 遊ぶ</button>
+  <p class="lbl" id="svl"></p>
+  <div class="saved" id="sv"></div>
+  <p class="hint" data-t>押すと、その盤面で遊べます。ルームの中でも選べます。</p>
+ </div>
+ <p class="foot"><a href="/">Muddy's Games</a></p>
+</section>
+
+<!-- ルームの中 -->
+<section id="room" class="page" hidden>
+ <div class="top"><h1 class="neon sm">BJ RUSH</h1><div class="rn"><small data-t>ルーム番号</small><b id="rcode"></b><button id="rcopy" class="mini" data-t>📋 コピー</button></div></div>
+ <div class="box"><p class="sec"><span id="mcount"></span>　<span class="note" data-t>👑=管理者</span></p>
+  <div class="mem" id="mem"></div>
+  <p class="lbl" id="wlist" style="margin:8px 0 0"></p>
+  <button id="wtog" class="btn wh small" style="margin-top:8px"></button>
+ </div>
+ <div class="box"><p class="sec" data-t>⚙️ ルール(管理者が決める)</p>
+  <p class="st" data-t>むずかしさ</p><div class="seg" id="rd"></div>
+  <p class="st" data-t>長さ</p><div class="seg" id="rl"></div>
+  <p class="st"><span data-t>対戦方式</span> <span class="note" data-t>(〇ステージ戦・タイムアタックは準備中)</span></p><div class="seg seg2" id="rm"></div>
+  <p class="st" data-t>じゃま</p><div class="seg" id="rj"></div>
+  <p class="st" data-t>盤面</p>
+  <div class="pick" id="rp"></div>
+  <div class="row" id="rnumw" hidden style="margin-bottom:8px"><input id="rnum" class="in" maxlength="10" autocomplete="off" data-ph="盤面の番号(例 N-48213)"><button id="rnumok" class="btn wh" data-t>決める</button></div>
+  <p class="lbl" id="recl" style="margin:0 0 4px"></p>
+  <div class="rec" id="rec"></div>
+ </div>
+ <button id="go" class="btn red big"></button>
+ <p id="gowait" class="wait" hidden data-t>管理者のスタートを待っています</p>
+ <div class="box"><p class="lbl" data-t>⭐ 自分の保存した盤面(押すと、おすすめに出す・下げる)</p><div class="saved" id="rsv"></div></div>
+ <button id="out" class="btn out" data-t>ルームを出る</button>
+</section>
+
+<!-- ゲーム -->
+<section id="gscr" hidden><svg id="gsv" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMin meet"></svg></section>
+
+<!-- 一時停止 -->
+<div id="pause" class="ov" hidden><div class="card">
+ <h2 class="pk" id="ptitle" data-t>一時停止</h2>
+ <p class="note" id="pnote"></p>
+ <div class="num"><div><small data-t>この盤面の番号</small><b id="pcode"></b></div><button class="mini" id="pcopy" data-t>📋 コピー</button></div>
+ <button class="btn save" id="psave"></button>
+ <button class="btn red" id="pgo" data-t>▶ つづける</button>
+ <button class="btn out" id="pout" data-t>退出</button>
+</div></div>
+
+<!-- 結果 -->
+<div id="result" class="ov" hidden><div class="card wide">
+ <h2 class="pk" data-t>結果</h2>
+ <p class="note" id="rnote"></p>
+ <div id="rbody"></div>
+ <div class="num"><div><small data-t>この盤面の番号</small><b id="rescode"></b></div><button class="mini" id="rescopy" data-t>📋 コピー</button></div>
+ <button class="btn save" id="ressave"></button>
+ <div id="rbtns"></div>
+</div></div>
+
+<div id="toast" hidden></div>
+<script src="backguard.js?v=1"></script>
+<script type="module" src="main.js?v=1"></script>
+</body></html>
