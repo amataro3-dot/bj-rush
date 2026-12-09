@@ -1,5 +1,5 @@
 // 盤面づくりのテスト: node tests/board_test.mjs [1つあたりの数]
-import { makeBoard, makeCode, SIZE, checkSeq, newState, blockerOf, depart, boardOne, isDone, isStuck, packState, unpackState, parseCode } from '../board.js?v=2';
+import { makeBoard, makeCode, SIZE, checkSeq, newState, blockerOf, depart, boardOne, isDone, isStuck, packState, unpackState, parseCode } from '../board.js?v=3';
 const N = +process.argv[2] || 60; let bad = 0;
 const eq = (a, b, m) => { if (JSON.stringify(a) !== JSON.stringify(b)) { console.log('NG', m, a, b); bad++; } };
 eq(parseCode('ns-123'), { d: 'N', l: 'S', n: 123 }, 'parse'); eq(parseCode('Ｈ－００１２'), { d: 'H', l: 'M', n: 12 }, 'zen'); eq(parseCode('x-1'), null, 'bad');

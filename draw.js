@@ -1,5 +1,5 @@
 // BJ RUSH の絵(SVG の文字を作る)。見本(muddys-notes の bj-rush/mock/common.js)と同じ描き方
-import { COLORS } from './board.js?v=2';
+import { COLORS } from './board.js?v=3';
 
 // [ふつう, 暗い, 明るい]
 export const PAL = {
@@ -55,7 +55,10 @@ export function bus(x, y, w, h, ci, dir, ext = 8) {
   r += `<path d="M${f1(W * 0.14)},${f1(wsH + 2)} Q${f1(W * 0.12)},2.2 ${f1(f)},2.2 H${f1(W - f)} Q${f1(W * 0.88)},2.2 ${f1(W * 0.86)},${f1(wsH + 2)} Q${f1(W / 2)},${f1(wsH - 1)} ${f1(W * 0.14)},${f1(wsH + 2)}Z" fill="#1d2a3a"/>`;
   r += `<path d="M${f1(W * 0.3)},4.5 Q${f1(W * 0.42)},3.8 ${f1(W * 0.5)},4" stroke="#fff" stroke-opacity=".5" stroke-width="1.2" fill="none" stroke-linecap="round"/>`;
   r += `<circle cx="${f1(W * 0.16)}" cy="1.6" r="1.7" fill="#fff4b0"/><circle cx="${f1(W * 0.84)}" cy="1.6" r="1.7" fill="#fff4b0"/>`;
-  r += `<path d="M0,-4.5 L4.5,1 L1.6,1 L1.6,4.5 L-1.6,4.5 L-1.6,1 L-4.5,1Z" transform="translate(${f1(W / 2)},${f1(L / 2 + 1)})" fill="#fff" opacity=".55"/>`;
+  // 屋根の矢印: 大きく太い白い矢印に黒いふち(どの色のバスでも見える)。長さは屋根の約半分
+  const aL = Math.min(L * 0.5, W * 1.1), aW = Math.min(W * 0.62, aL * 0.9), hL = aL * 0.48, sW = aW * 0.4;
+  const ay = wsH + 2 + (L - wsH - 2) / 2;
+  r += `<path d="M0,${f1(-aL / 2)} L${f1(aW / 2)},${f1(-aL / 2 + hL)} L${f1(sW / 2)},${f1(-aL / 2 + hL)} L${f1(sW / 2)},${f1(aL / 2)} L${f1(-sW / 2)},${f1(aL / 2)} L${f1(-sW / 2)},${f1(-aL / 2 + hL)} L${f1(-aW / 2)},${f1(-aL / 2 + hL)}Z" transform="translate(${f1(W / 2)},${f1(ay)})" fill="#fff" stroke="#000" stroke-opacity=".45" stroke-width="1.2" stroke-linejoin="round"/>`;
   s += `<g transform="${T(0, 0)}">${r}</g>`;
   return s;
 }
