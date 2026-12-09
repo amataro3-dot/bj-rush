@@ -1,11 +1,12 @@
 // BJ RUSH ゲーム画面(ひとり練習・対戦・観戦で同じものを使う)
-import { SLOTS, newState, depart, boardOne, isDone, isStuck, blockerOf, usableFree, packState, unpackState, cellsOf } from './board.js?v=1';
-import { DEFS, bus, person, openBus, badge, star, cone, colOf } from './draw.js?v=1';
-import { T } from './i18n.js?v=1';
+import { SLOTS, newState, depart, boardOne, isDone, isStuck, blockerOf, usableFree, packState, unpackState, cellsOf } from './board.js?v=2';
+import { DEFS, bus, person, openBus, badge, star, cone, colOf } from './draw.js?v=2';
+import { T } from './i18n.js?v=2';
 
 export const BUMP_WAIT = 1000;   // ぶつかったら止まる
 export const STUCK_WAIT = 5000;  // 詰んだら待つ
-const BOARD_STEP = 95;           // 1人乗る時間
+const BOARD_STEP = 130;          // 1人が列を出る間かく
+const WALK_MS = 420;             // 1人がバスまで歩く時間
 const JAM_WARN = 3000;           // じゃまが来る前のお知らせ
 export const JAM_KINDS = ['shuffle', 'cone', 'dark', 'police'];
 export const JAM_ICON = { shuffle: '🔀', cone: '🚧', dark: '🌙', police: '👮' };
@@ -21,7 +22,7 @@ export const fmtTime = fmt;
 export function createGame(svg, o) {
   const B = o.B;
   let st = newState(B);
-  const S = { bump: 0, dead: 0, doneMs: 0, paused: 0, pausedTotal: 0, frozen: 0, stuckUntil: 0, arriving: 0, endAt: 0, dark: 0, lock: -1, lockUntil: 0, coneUntil: 0, conePend: 0, warn: [], hits: [], stopped: false };
+  const S = { gen: 0, walk: {}, pend: new Map(), bump: 0, dead: 0, doneMs: 0, paused: 0, pausedTotal: 0, frozen: 0, stuckUntil: 0, arriving: 0, endAt: 0, dark: 0, lock: -1, lockUntil: 0, coneUntil: 0, conePend: 0, warn: [], hits: [], stopped: false };
   let L = null; // 位置
   const now = () => o.now();
   const elapsed = () => o.mode === 'solo' ? (S.paused || now()) - o.startAt - S.pausedTotal : now() - o.startAt;
@@ -41,36 +42,47 @@ export function createGame(svg, o) {
     const LW = CW * B.C, LH = RH * B.R;
     const LX = 195 - LW / 2, LY = roadY + 20 + ext + (availH - LH - ext) / 2;
     L = { W, H, ph, stopY, stopH, roadY, roadH, CW, RH, ext, LW, LH, LX, LY, rows };
-    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`); bg.setAttribute('viewBox', `0 0 ${W} ${H}`); qrow?.setAttribute('viewBox', `0 0 ${W} ${H}`);
   }
 
   // ---- 描く ----
+  // 3つの層: bg(背景。1回だけ描く)・svg(バス・乗り場など。変わったときだけ描く)・fly(動いているバス。GPU で動かす)
+  const NS = 'http://www.w3.org/2000/svg';
+  const host = svg.parentNode;
+  const bg = host.querySelector('svg.bg') || host.insertBefore(Object.assign(document.createElementNS(NS, 'svg'), {}), svg);
+  bg.setAttribute('class', 'bg'); bg.setAttribute('preserveAspectRatio', svg.getAttribute('preserveAspectRatio') || 'xMidYMin meet');
+  const qrow = host.querySelector('svg.qrow') || host.insertBefore(document.createElementNS(NS, 'svg'), svg);
+  qrow.setAttribute('class', 'qrow'); qrow.setAttribute('preserveAspectRatio', bg.getAttribute('preserveAspectRatio'));
+  const fly = host.querySelector('div.fly') || host.appendChild(Object.assign(document.createElement('div'), { className: 'fly' }));
   const g = {};
   function build() {
     layout();
     const { H, stopY, stopH, roadY, roadH, LX, LY, LW, LH, CW, RH } = L;
-    let s = DEFS;
+    let s = '', bs = DEFS;
     s += `<text x="16" y="33" font-size="25" font-weight="800" fill="#fff2f8" filter="url(#glowP)">BJ RUSH</text><text x="16" y="33" font-size="25" font-weight="800" fill="#fff2f8">BJ RUSH</text>`;
     const chip = (x, w, t) => `<rect x="${x}" y="16" width="${w}" height="22" rx="11" fill="rgba(20,10,5,.6)" stroke="#ffb84d" stroke-opacity=".7"/><text x="${x + w / 2}" y="31.5" font-size="12" fill="#f6e7d3" text-anchor="middle">${t}</text>`;
     const dn = diffName(B.d); const dw = Math.max(44, dn.length * (/[a-z]/i.test(dn) ? 7.5 : 12.5) + 14);
     s += chip(146, dw, esc(dn)) + chip(150 + dw, 92, esc(B.code));
+    bs += s; s = '';
     s += `<g id="gTime"></g>`;
     s += `<g id="gProg"></g>`;
-    // 乗り場
-    s += `<rect x="12" y="${stopY}" width="366" height="${stopH}" rx="12" fill="#2a2c33"/><rect x="12" y="${stopY}" width="366" height="${stopH}" rx="12" fill="#000" filter="url(#asph)"/><rect x="12" y="${stopY}" width="366" height="${stopH}" rx="12" fill="url(#lamp)"/>`;
-    s += `<rect x="12" y="${stopY}" width="366" height="52" rx="12" fill="#6f6257"/><rect x="12" y="${stopY + 40}" width="366" height="12" fill="#6f6257"/><rect x="12" y="${stopY + 50}" width="366" height="4" fill="#d9cbb4"/>`;
-    s += `<text x="16" y="${stopY + 12}" font-size="9" fill="#eaffff" filter="url(#glowC)">BUS STOP</text>`;
+    // 乗り場(背景)
+    bs += `<rect x="12" y="${stopY}" width="366" height="${stopH}" rx="12" fill="#2a2c33"/><rect x="12" y="${stopY}" width="366" height="${stopH}" rx="12" fill="#000" filter="url(#asph)"/><rect x="12" y="${stopY}" width="366" height="${stopH}" rx="12" fill="url(#lamp)"/>`;
+    bs += `<rect x="12" y="${stopY}" width="366" height="52" rx="12" fill="#6f6257"/><rect x="12" y="${stopY + 40}" width="366" height="12" fill="#6f6257"/><rect x="12" y="${stopY + 50}" width="366" height="4" fill="#d9cbb4"/>`;
+    bs += `<text x="16" y="${stopY + 12}" font-size="9" fill="#eaffff" filter="url(#glowC)">BUS STOP</text>`;
     s += `<g id="gQueue"></g><g id="gSlots"></g>`;
-    // 道路と駐車場
-    s += `<rect x="8" y="${roadY}" width="374" height="${roadH}" rx="16" fill="#33353c"/><rect x="8" y="${roadY}" width="374" height="${roadH}" rx="16" fill="#000" filter="url(#asph)"/>`;
-    s += `<rect x="16" y="${roadY + 8}" width="358" height="${roadH - 16}" rx="11" fill="none" stroke="#e9d27a" stroke-width="1.5" stroke-dasharray="8 7" opacity=".6"/>`;
-    s += `<path d="M195,${roadY + 2} v-8 m-6,5 l6,-7 l6,7" stroke="#e9d27a" stroke-width="2" fill="none" opacity=".7"/>`;
+    // 道路と駐車場(背景)
+    let t = '';
+    t += `<rect x="8" y="${roadY}" width="374" height="${roadH}" rx="16" fill="#33353c"/><rect x="8" y="${roadY}" width="374" height="${roadH}" rx="16" fill="#000" filter="url(#asph)"/>`;
+    t += `<rect x="16" y="${roadY + 8}" width="358" height="${roadH - 16}" rx="11" fill="none" stroke="#e9d27a" stroke-width="1.5" stroke-dasharray="8 7" opacity=".6"/>`;
+    t += `<path d="M195,${roadY + 2} v-8 m-6,5 l6,-7 l6,7" stroke="#e9d27a" stroke-width="2" fill="none" opacity=".7"/>`;
     const lt = LY - L.ext - 6, lh = LH + L.ext + 10;
-    s += `<rect x="${LX - 4}" y="${lt}" width="${LW + 8}" height="${lh}" rx="8" fill="#26282e"/><rect x="${LX - 4}" y="${lt}" width="${LW + 8}" height="${lh}" rx="8" fill="#000" filter="url(#asph)"/><rect x="${LX - 4}" y="${lt}" width="${LW + 8}" height="${lh}" rx="8" fill="url(#lamp)"/>`;
-    for (let i = 0; i <= B.C; i++) s += `<line x1="${LX + i * CW}" y1="${LY}" x2="${LX + i * CW}" y2="${LY + LH}" stroke="#fff" stroke-opacity=".09"/>`;
-    for (let j = 0; j <= B.R; j++) s += `<line x1="${LX}" y1="${LY + j * RH}" x2="${LX + LW}" y2="${LY + j * RH}" stroke="#fff" stroke-opacity=".09"/>`;
-    s += `<g filter="url(#glowC)"><rect x="${360}" y="${roadY - 3}" width="20" height="20" rx="4" fill="none" stroke="#4ff0ff" stroke-width="1.6"/><text x="370" y="${roadY + 12}" font-size="14" font-weight="800" fill="#eaffff" text-anchor="middle">P</text></g>`;
-    s += `<g id="gBuses"></g><g id="gFx"></g>`;
+    t += `<rect x="${LX - 4}" y="${lt}" width="${LW + 8}" height="${lh}" rx="8" fill="#26282e"/><rect x="${LX - 4}" y="${lt}" width="${LW + 8}" height="${lh}" rx="8" fill="#000" filter="url(#asph)"/><rect x="${LX - 4}" y="${lt}" width="${LW + 8}" height="${lh}" rx="8" fill="url(#lamp)"/>`;
+    for (let i = 0; i <= B.C; i++) t += `<line x1="${LX + i * CW}" y1="${LY}" x2="${LX + i * CW}" y2="${LY + LH}" stroke="#fff" stroke-opacity=".09"/>`;
+    for (let j = 0; j <= B.R; j++) t += `<line x1="${LX}" y1="${LY + j * RH}" x2="${LX + LW}" y2="${LY + j * RH}" stroke="#fff" stroke-opacity=".09"/>`;
+    t += `<g filter="url(#glowC)"><rect x="${360}" y="${roadY - 3}" width="20" height="20" rx="4" fill="none" stroke="#4ff0ff" stroke-width="1.6"/><text x="370" y="${roadY + 12}" font-size="14" font-weight="800" fill="#eaffff" text-anchor="middle">P</text></g>`;
+    bs += t;
+    s += `<g id="gBuses"></g><g id="gFx"></g><g id="gMove"></g>`;
     s += `<mask id="dkm"><rect x="0" y="0" width="390" height="${H}" fill="#fff"/><circle id="dkc" cx="-200" cy="-200" r="58" fill="#000"/></mask>`;
     s += `<rect id="gDark" x="8" y="${roadY}" width="374" height="${roadH}" rx="16" fill="#05040a" opacity=".94" mask="url(#dkm)" style="display:none;pointer-events:none"/>`;
     s += `<g id="gWarn"></g><g id="gOver"></g>`;
@@ -82,8 +94,8 @@ export function createGame(svg, o) {
     } else {
       s += `<text x="378" y="${by + 19}" font-size="11.5" fill="#f6e7d3" text-anchor="end">${esc(T('バスをタップ → 向いている方へ出発'))}</text>`;
     }
-    svg.innerHTML = s;
-    ['gTime', 'gProg', 'gQueue', 'gSlots', 'gBuses', 'gFx', 'gDark', 'gWarn', 'gOver', 'gWatchTxt', 'dkc'].forEach(k => g[k] = svg.querySelector('#' + k));
+    bg.innerHTML = bs; svg.innerHTML = s; fly.innerHTML = ''; qrow.innerHTML = '';
+    ['gTime', 'gProg', 'gQueue', 'gSlots', 'gBuses', 'gFx', 'gMove', 'gDark', 'gWarn', 'gOver', 'gWatchTxt', 'dkc'].forEach(k => g[k] = svg.querySelector('#' + k));
     const pb = svg.querySelector('#gPause'); if (pb) pb.addEventListener('pointerdown', e => { e.preventDefault(); o.onPause?.(); });
     drawBuses(); drawStop(); drawProg(); drawTime(); drawFx();
   }
@@ -107,32 +119,52 @@ export function createGame(svg, o) {
     g.gBuses.querySelectorAll('g[data-id]').forEach(el => busEls.set(+el.dataset.id, el));
   }
 
-  function drawStop() {
+  // 待ち場所 i に止まるバス(定員 cap)の位置。X,top は屋根のないバスの左上、cx,cy はまんなか
+  function slotGeom(i, cap) {
     const { stopY, stopH } = L;
-    // 列: 左が先頭。右のはしで上に折れる
+    const bayY = stopY + 62, bayH = stopH - 72, bayW = 64, gap = 7.5, bx0 = 16, sl = 18 * bayH / 128, sc = bayH / 128;
+    const x = bx0 + i * (bayW + gap);
+    const len = { 4: 62, 6: 84, 10: 116 }[cap] * sc, bw = 42 * Math.min(1, sc * 1.1);
+    const X = x + (bayW - bw) / 2 + 6, top = bayY + (bayH - 14 - len * .8) / 2 - 6;
+    return { bayY, bayH, bayW, sl, sc, x, len, bw, X, top, cx: X + bw / 2, cy: top + len * .8 / 2 };
+  }
+  const queuePos = () => { const p = []; for (let i = 0; i < 17; i++) p.push([30 + i * 17.5, L.stopY + 30]); for (let j = 1; j <= 4; j++) p.push([30 + 16 * 17.5 + 3, L.stopY + 30 - j * 10]); return p; };
+  function drawStop(shift) {
+    const { stopY, stopH } = L;
+    // 列: 左が先頭。右のはしで上に折れる。横の列は qrow の層(1歩つめる動きを GPU で)
     const rest = st.queue.length - st.q;
-    let q = '';
-    const pos = []; for (let i = 0; i < 17; i++) pos.push([30 + i * 17.5, stopY + 30]); for (let j = 1; j <= 4; j++) pos.push([30 + 16 * 17.5 + 3, stopY + 30 - j * 10]);
+    let q = '', row = '';
+    const pos = queuePos();
     const n = Math.min(pos.length, rest);
     const order = [...Array(n).keys()].sort((i, j) => pos[i][1] - pos[j][1]);
+    row += `<clipPath id="walkRow"><rect x="12" y="${stopY}" width="${30 + 16 * 17.5 + 2}" height="60" rx="12"/></clipPath><g clip-path="url(#walkRow)">`;
     q += `<clipPath id="walk"><rect x="12" y="${stopY}" width="366" height="60" rx="12"/></clipPath><g clip-path="url(#walk)">`;
-    order.forEach(i => q += person(pos[i][0], pos[i][1], st.queue[st.q + i], i === 0 ? 1.12 : 1));
-    q += '</g>';
+    order.forEach(i => { const h = person(pos[i][0], pos[i][1], st.queue[st.q + i], i === 0 ? 1.12 : 1); if (i < 16) row += h; else q += h; });
+    row += '</g>'; q += '</g>';
+    qrow.innerHTML = row;
+    if (shift && qrow.animate) { const k = scr().k; qrow.animate([{ transform: `translateX(${(17.5 * k).toFixed(1)}px)` }, { transform: 'translateX(0)' }], { duration: Math.min(BOARD_STEP - 10, 120), easing: 'ease-out' }); }
     q += `<rect x="${30 + 16 * 17.5 + 12}" y="${stopY + 24}" width="52" height="16" rx="8" fill="rgba(15,8,4,.7)"/><text x="${30 + 16 * 17.5 + 38}" y="${stopY + 36}" font-size="9.5" fill="#f6e7d3" text-anchor="middle">${esc(T('あと{n}人', { n: rest }))}</text>`;
     g.gQueue.innerHTML = q;
     // 待ち場所
-    const bayY = stopY + 62, bayH = stopH - 72, bayW = 64, gap = 7.5, bx0 = 16, sl = 18 * bayH / 128, sc = bayH / 128;
+    const { bayY, bayH, bayW, sl, sc } = slotGeom(0, 4);
     let s = '';
     for (let i = 0; i < SLOTS; i++) {
-      const x = bx0 + i * (bayW + gap);
+      const x = slotGeom(i, 4).x;
       s += `<path d="M${x},${bayY} L${x + sl},${bayY + bayH - 14} M${x + bayW - 6},${bayY} L${x + bayW + sl - 6},${bayY + bayH - 14}" stroke="#ffd36b" stroke-width="2" opacity=".75" stroke-linecap="round"/>`;
       const sb = st.slots[i];
       if (st.cone === i) { s += cone(x + bayW / 2 + 6, bayY + bayH / 2 - 10, sc); const left = Math.ceil((S.coneUntil - now()) / 1000); if (left > 0) s += `<text x="${x + bayW / 2 + 6}" y="${bayY + bayH - 2}" font-size="11" fill="#ffb84d" text-anchor="middle">${left}</text>`; continue; }
+      const pd = S.pend.get(i);
+      if (pd) {   // 満員になって、最後の人がすわるのを待っているバス
+        const b = B.buses[pd.id], q = slotGeom(i, b.cap), nn = b.cap - (S.walk[i] || 0);
+        s += openBus(q.X, q.top, q.bw, q.len, b.col, b.cap, nn) + badge(x + bayW / 2, bayY + bayH - 8, nn, b.cap, b.col);
+        continue;
+      }
       if (!sb || (S.arrivingSlots && S.arrivingSlots.has(i))) { s += `<text x="${x + bayW / 2 + 6}" y="${bayY + bayH / 2}" font-size="12" fill="#ffd36b" opacity=".55" text-anchor="middle">${esc(T('空き'))}</text>`; continue; }
       const b = B.buses[sb.id];
-      const len = { 4: 62, 6: 84, 10: 116 }[b.cap] * sc; const bw = 42 * Math.min(1, sc * 1.1); const top = bayY + (bayH - 14 - len * .8) / 2 - 6;
-      s += openBus(x + (bayW - bw) / 2 + 6, top, bw, len, b.col, b.cap, sb.n);
-      s += badge(x + bayW / 2, bayY + bayH - 8, sb.n, b.cap, b.col);
+      const q = slotGeom(i, b.cap);
+      const nn = sb.n - (S.walk[i] || 0);   // 歩いている人は、まだすわっていない
+      s += openBus(q.X, q.top, q.bw, q.len, b.col, b.cap, nn);
+      s += badge(x + bayW / 2, bayY + bayH - 8, nn, b.cap, b.col);
     }
     g.gSlots.innerHTML = s;
   }
@@ -229,36 +261,200 @@ export function createGame(svg, o) {
     requestAnimationFrame(f);
   }
   const vec = d => ({ up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[d]);
+  const ease = k => k < .5 ? 2 * k * k : 1 - 2 * (1 - k) * (1 - k);          // ゆっくり出て、ゆっくり止まる
+  const clamp01 = v => Math.max(0, Math.min(1, v));
+  const MOVE_MS = 1100;   // 駐車場から待ち場所まで
+  const LEAVE_MS = 700;   // 満員で出ていく
+  // 角を丸くした折れ線(+ 最後に乗り場へ入る曲線)
+  function roundPath(pts, r, tail) {
+    let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const [ax, ay] = pts[i - 1], [bx, by] = pts[i], [cx, cy] = pts[i + 1];
+      const l1 = Math.hypot(bx - ax, by - ay), l2 = Math.hypot(cx - bx, cy - by); if (l1 < .5 || l2 < .5) continue;
+      const rr = Math.min(r, l1 / 2, l2 / 2);
+      d += ` L${(bx - (bx - ax) / l1 * rr).toFixed(1)},${(by - (by - ay) / l1 * rr).toFixed(1)} Q${bx.toFixed(1)},${by.toFixed(1)} ${(bx + (cx - bx) / l2 * rr).toFixed(1)},${(by + (cy - by) / l2 * rr).toFixed(1)}`;
+    }
+    const e = pts[pts.length - 1]; d += ` L${e[0].toFixed(1)},${e[1].toFixed(1)}`;
+    return d + (tail || '');
+  }
+  // 駐車場のバスの位置から、まわりの道路を通って、待ち場所 slot までの道すじ
+  function routeTo(b, slot) {
+    const r = busRect(b), [dx, dy] = vec(b.dir);
+    const c0 = [r.x + r.w / 2, r.y + r.h / 2];
+    const { LX, LY, LW, LH, roadY, roadH, ext } = L;
+    const xl0 = (16 + LX - 4) / 2, xr0 = (374 + LX + LW + 4) / 2, yt = (roadY + 8 + LY - ext - 6) / 2, yb = (roadY + roadH - 8 + LY + LH + 4) / 2;
+    const q0 = slotGeom(slot, b.cap);
+    const xl = Math.max(xl0, 10 + q0.bw * .45), xr = Math.min(xr0, 380 - q0.bw * .45);   // 画面の外にはみ出さない
+    const s0 = dy < 0 ? [c0[0], yt] : dy > 0 ? [c0[0], yb] : dx < 0 ? [xl, c0[1]] : [xr, c0[1]];
+    const pts = [c0, s0];
+    const left = dx < 0 || (dy > 0 && c0[0] < 195);
+    if (dy > 0) pts.push(left ? [xl, yb] : [xr, yb]);
+    if (dy >= 0 || dx) pts.push(left ? [xl, yt] : [xr, yt]);
+    if (Math.abs(pts[pts.length - 1][0] - 195) > 2) pts.push([195, yt]);
+    pts.push([195, roadY - 4]);
+    const q = slotGeom(slot, b.cap);
+    const tail = ` C195,${(roadY - 34).toFixed(1)} ${q.cx.toFixed(1)},${(q.cy + 46).toFixed(1)} ${q.cx.toFixed(1)},${q.cy.toFixed(1)}`;
+    return { d: roundPath(pts, 18, tail), q, r };
+  }
+  // 画面の大きさ(svg の1 = 画面の何px か)と、svg の位置 → 画面の位置
+  function scr() { const m = svg.getScreenCTM(), hb = host.getBoundingClientRect(); return { k: m ? m.a : 1, x: (x) => (m ? m.a * x + m.e : x) - hb.left, y: (y) => (m ? m.d * y + m.f : y) - hb.top }; }
+  // 動かす絵を、fly の層に小さな svg として作る。w,h は svg の単位。まんなかが (0,0)
+  function flyItem(inner, w, h) {
+    const k = scr().k;
+    const el = document.createElementNS(NS, 'svg');
+    el.setAttribute('viewBox', `${-w / 2} ${-h / 2} ${w} ${h}`);
+    el.style.width = (w * k) + 'px'; el.style.height = (h * k) + 'px';
+    el.innerHTML = inner; fly.appendChild(el);
+    return { el, w: w * k, h: h * k };
+  }
+  // 画面の位置 (X,Y) にまんなかを置く transform
+  const at = (it, X, Y, rest = '') => `translate(${(X - it.w / 2).toFixed(1)}px,${(Y - it.h / 2).toFixed(1)}px)${rest}`;
+  // 動かす。終わったら done(終わりの合図が来なくても、時間がたてば必ず1回だけよぶ)
+  function play(el, frames, ms, done) {
+    let fin = false; const end = () => { if (fin) return; fin = true; done?.(); };
+    setTimeout(end, ms + 250);
+    if (!el.animate) { el.style.transform = frames[frames.length - 1].transform || ''; return; }
+    const a = el.animate(frames, { duration: ms, easing: 'linear', fill: 'forwards' });
+    a.onfinish = end; a.oncancel = end;
+    return a;
+  }
+  // 出発: ゆっくり動き出して、道路を走り、待ち場所でゆっくり止まる
+  function driveToSlot(b, slot, el, gen) {
+    const { d, q, r } = routeTo(b, slot);
+    const path = document.createElementNS(NS, 'path'); path.setAttribute('d', d); path.setAttribute('fill', 'none');
+    g.gMove.appendChild(path);
+    const total = path.getTotalLength();
+    const S2 = scr();
+    const pad = 12, it = flyItem(bus(-q.bw / 2, -q.len / 2, q.bw, q.len, b.col, 'up', 4), q.bw + pad * 2, q.len + pad * 2);
+    const w0 = b.hz ? r.h : r.w, l0 = b.hz ? r.w : r.h;
+    const N = 48, frames = []; let last = null;
+    for (let i = 0; i <= N; i++) {
+      const k = i / N, e = ease(k), len = total * e;
+      const p = path.getPointAtLength(len), p2 = path.getPointAtLength(Math.min(total, len + 1.5)), p1 = path.getPointAtLength(Math.max(0, len - 1.5));
+      let a = Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180 / Math.PI + 90;
+      if (last != null) { while (a - last > 180) a -= 360; while (a - last < -180) a += 360; }
+      last = a;
+      const f = clamp01((k - .75) / .25);           // 最後に、止めるときの向き(ななめ)にする
+      const sw = (w0 + (q.bw - w0) * clamp01(k * 2.5)) / q.bw, sl = (l0 + (q.len - l0) * clamp01(k * 2.5)) / q.len;
+      frames.push({ transform: at(it, S2.x(p.x), S2.y(p.y), ` scale(1,${(1 - .2 * f).toFixed(3)}) rotate(${(a - 20 * f).toFixed(1)}deg) scale(${sw.toFixed(3)},${sl.toFixed(3)})`) });
+    }
+    path.remove();
+    it.el.style.transform = frames[0].transform;
+    el?.remove(); busEls.delete(b.id);
+    play(it.el, frames, MOVE_MS, () => {
+      if (gen !== S.gen || S.stopped) { it.el.remove(); return; }
+      S.arriving--; S.arrivingSlots.delete(slot); drawStop(); changed();
+      play(it.el, [{ opacity: 1 }, { opacity: 0 }], 140, () => it.el.remove());
+    });
+  }
+  // 席の位置(draw.js の openBus と同じ計算)。[x, y, 大きさ]
+  function seatPos(slot, cap, k) {
+    const q = slotGeom(slot, cap), W = q.bw, Lb = q.len, iy = 13, ih = Lb - iy - 4, sh = ih / (cap / 2);
+    const col = k % 2, row = Math.floor(k / 2); const lx = 4 + col * (W - 8) / 2 + (W - 8) / 4 - W / 2, ly = iy + row * sh + sh / 2 - Lb / 2;
+    const rad = -20 * Math.PI / 180;
+    return [q.cx + lx * Math.cos(rad) - ly * Math.sin(rad), q.cy + (lx * Math.sin(rad) + ly * Math.cos(rad)) * .8 - 4, Math.min(.62, sh / 22)];
+  }
+  // 列の先頭の人が、ぴょこぴょこ跳ねながらバスまで歩いて、席にすわる
+  function walkTo(slot, id, seat, col, full) {
+    const b = B.buses[id], gen = S.gen;
+    S.walk[slot] = (S.walk[slot] || 0) + 1;
+    if (full) S.pend.set(slot, { id });
+    const S2 = scr(), [x0, y0] = queuePos()[0], [x1, y1, s1] = seatPos(slot, b.cap, seat);
+    const it = flyItem(person(0, 0, col, 1, true), 24, 34);
+    const N = 22, frames = [];
+    for (let i = 0; i <= N; i++) {
+      const k = i / N, e = ease(k);
+      const hop = Math.abs(Math.sin(k * Math.PI * 3)) * 7 * (1 - k * .4);
+      const sc = 1.12 + (s1 - 1.12) * clamp01((k - .7) / .3);
+      frames.push({ transform: at(it, S2.x(x0 + (x1 - x0) * e), S2.y(y0 + (y1 - y0) * e - hop), ` scale(${sc.toFixed(3)})`) });
+    }
+    it.el.style.transform = frames[0].transform;
+    play(it.el, frames, WALK_MS, () => {
+      it.el.remove();
+      if (gen !== S.gen || S.stopped) return;
+      S.walk[slot] = Math.max(0, (S.walk[slot] || 0) - 1);
+      const pd = S.pend.get(slot);
+      if (pd && !S.walk[slot]) { S.pend.delete(slot); leaveSlot(slot, pd.id); }
+      drawStop();
+    });
+  }
+  // 満員: 待ち場所から、前に向かって走って出ていく
+  function leaveSlot(slot, id) {
+    const b = B.buses[id], q = slotGeom(slot, b.cap), S2 = scr();
+    const W = q.bw * 1.6 + 30, H = q.len + 40;
+    const it = flyItem(openBus(-q.bw / 2, -q.len * .4, q.bw, q.len, b.col, b.cap, b.cap), W, H);
+    const ang = -20 * Math.PI / 180, ux = Math.sin(ang), uy = -Math.cos(ang) * .8;   // バスの前の向き(ななめ上)
+    const dist = L.stopH * .75, X0 = S2.x(q.cx), Y0 = S2.y(q.cy);
+    const frames = []; const N = 24;
+    for (let i = 0; i <= N; i++) { const k = i / N, e = k * k * k; frames.push({ transform: at(it, X0 + ux * dist * e * S2.k, Y0 + uy * dist * e * S2.k), opacity: String(1 - clamp01((k - .45) / .55)) }); }
+    it.el.style.transform = frames[0].transform;
+    play(it.el, frames, LEAVE_MS, () => it.el.remove());
+  }
+  // 駐車場のバスを fly の層にうつす(動かすあいだ、もとの絵はかくす)
+  function lift(el, b) {
+    const r = busRect(b), pad = 14, cx = r.x + r.w / 2, cy = r.y + (r.h + L.ext) / 2;
+    const W = r.w + pad * 2, H = r.h + L.ext + pad * 2;
+    const it = flyItem(`<g transform="translate(${-cx},${-cy})">${el.innerHTML}</g>`, W, H);
+    const S2 = scr(); it.X = S2.x(cx); it.Y = S2.y(cy); it.k = S2.k;
+    it.el.style.transform = at(it, it.X, it.Y);
+    el.style.visibility = 'hidden';
+    return it;
+  }
+  // ゆれる(待ち場所がいっぱい・交通整理のとき)
   function shake(id) {
-    const el = busEls.get(id); if (!el) return;
-    anim(240, k => el.setAttribute('transform', `translate(${Math.sin(k * Math.PI * 4) * 3},0)`), () => el.removeAttribute('transform'));
+    const el = busEls.get(id); if (!el || el.style.visibility === 'hidden') return;
+    const it = lift(el, B.buses[id]);
+    const frames = []; for (let i = 0; i <= 16; i++) frames.push({ transform: at(it, it.X + Math.sin(i / 16 * Math.PI * 4) * 3 * it.k * (1 - i / 16), it.Y) });
+    play(it.el, frames, 260, () => { it.el.remove(); if (el.isConnected) el.style.visibility = ''; });
+  }
+  // ぶつかる: 前に進んで、コツンと当たって、少しはね返ってもどる
+  function bumpAnim(b, el, blk) {
+    if (!el) return;
+    const [dx, dy] = vec(b.dir);
+    const cell = dx ? L.CW : L.RH;
+    const dist = blk.steps * cell + cell * .18;
+    const r = busRect(b);
+    const sx = dx > 0 ? r.x + r.w + dist : dx < 0 ? r.x - dist : r.x + r.w / 2;
+    const sy = dy > 0 ? r.y + r.h + dist : dy < 0 ? r.y - dist : r.y + r.h / 2;
+    const go = Math.min(260, 110 + dist * 1.4), back = 340, all = go + back;
+    const it = lift(el, b), gen = S.gen;
+    const frames = [];
+    const N = 36;
+    for (let i = 0; i <= N; i++) {
+      const tm = all * i / N; let pos;
+      if (tm <= go) { const k = tm / go; pos = dist * k * k; }
+      else { const k = (tm - go) / back, c = 1.7, k1 = k - 1, m = 1 + (c + 1) * k1 * k1 * k1 + c * k1 * k1; pos = dist * (1 - m); }
+      frames.push({ transform: at(it, it.X + dx * pos * it.k, it.Y + dy * pos * it.k), offset: i / N });
+    }
+    play(it.el, frames, all, () => { it.el.remove(); if (el.isConnected) el.style.visibility = ''; });
+    setTimeout(() => {
+      if (gen !== S.gen || S.stopped) return;
+      const s = document.createElementNS(NS, 'g'); s.innerHTML = star(sx, sy + (dy ? 0 : L.ext / 2)); g.gFx.appendChild(s); setTimeout(() => s.remove(), 600);
+      const other = busEls.get(blk.id);
+      if (other && other.style.visibility !== 'hidden') {
+        const ob = lift(other, B.buses[blk.id]);
+        play(ob.el, [0, .5, 1].map(f => ({ transform: at(ob, ob.X + dx * 3 * ob.k * Math.sin(f * Math.PI), ob.Y + dy * 3 * ob.k * Math.sin(f * Math.PI)) })), 200, () => { ob.el.remove(); if (other.isConnected) other.style.visibility = ''; });
+      }
+    }, go);
   }
   function tap(id) {
     const t = now();
     if (o.mode === 'watch' || S.stopped || S.paused || S.doneMs || t < o.startAt || S.stuckUntil > t || S.frozen > t) return;
     if (!st.lot[id]) return;
     if (S.lock === id && S.lockUntil > t) { shake(id); return; }
-    const b = B.buses[id]; const [dx, dy] = vec(b.dir);
+    const b = B.buses[id];
     const blk = blockerOf(B, st.lot, id);
     const el = busEls.get(id);
     if (blk) {
       S.bump++; S.frozen = t + BUMP_WAIT;
-      const dist = blk.steps * (dx ? L.CW : L.RH) + (dx ? L.CW : L.RH) * .22;
-      const r = busRect(b);
-      const sx = dx > 0 ? r.x + r.w + dist : dx < 0 ? r.x - dist : r.x + r.w / 2;
-      const sy = dy > 0 ? r.y + r.h + dist : dy < 0 ? r.y - dist : r.y + r.h / 2;
-      anim(330, k => { const m = k < .45 ? k / .45 : 1 - (k - .45) / .55; el?.setAttribute('transform', `translate(${dx * dist * m},${dy * dist * m})`); if (k > .42 && k < .5 && !el?._st) { el._st = 1; const s = document.createElementNS('http://www.w3.org/2000/svg', 'g'); s.innerHTML = star(sx, sy + (dy ? 0 : L.ext / 2)); g.gBuses.appendChild(s); setTimeout(() => s.remove(), 600); } }, () => { el?.removeAttribute('transform'); if (el) el._st = 0; });
+      bumpAnim(b, el, blk);
       changed();
       return;
     }
     if (usableFree(st) < 0) { shake(id); return; }
     const slot = depart(B, st, id);
     S.arriving++; (S.arrivingSlots ||= new Set()).add(slot);
-    const dist = (dx ? (dx > 0 ? B.C - b.c : b.c + b.len) * L.CW : (dy > 0 ? B.R - b.r : b.r + b.len) * L.RH) + L.CW;
-    if (el) el.parentNode.appendChild(el);
-    anim(Math.min(520, 160 + dist * 1.2), k => { const e = k * k; el?.setAttribute('transform', `translate(${dx * dist * e},${dy * dist * e})`); el?.setAttribute('opacity', String(1 - Math.max(0, k - .7) / .3)); }, () => {
-      el?.remove(); busEls.delete(id); S.arriving--; S.arrivingSlots.delete(slot); drawStop(); changed();
-    });
+    driveToSlot(b, slot, el, S.gen);
     drawStop(); changed();
   }
   // ふれたところ(停電のとき明るくする・バスのタップ)
@@ -279,7 +475,9 @@ export function createGame(svg, o) {
   function status() { return { n: st.boarded, tot: B.total, bump: S.bump, dead: S.dead, done: S.doneMs, stuck: S.stuckUntil > now() ? Math.ceil((S.stuckUntil - now()) / 1000) : 0, st: packState(st) }; }
 
   function reset() {
-    st = newState(B); S.arriving = 0; S.arrivingSlots = new Set(); S.cone = -1; S.coneUntil = 0; S.conePend = 0; S.lock = -1;
+    st = newState(B); S.gen++; S.walk = {}; S.pend = new Map(); S.arriving = 0; S.arrivingSlots = new Set(); S.cone = -1; S.coneUntil = 0; S.conePend = 0; S.lock = -1;
+    if (g.gMove) g.gMove.innerHTML = '';
+    fly.innerHTML = '';
     drawBuses(); drawStop(); changed();
   }
 
@@ -295,23 +493,29 @@ export function createGame(svg, o) {
     if (S.lockUntil && t > S.lockUntil) { S.lock = -1; S.lockUntil = 0; }
     if (S.paused || S.doneMs || t < o.startAt) return;
     if (S.stuckUntil) { if (t >= S.stuckUntil) { S.stuckUntil = 0; reset(); } else if (Math.floor((S.stuckUntil - t) / 1000) !== S._lastStuckSec) { S._lastStuckSec = Math.floor((S.stuckUntil - t) / 1000); changed(); } return; }
-    if (S.arriving) return;
-    if (t - lastStep >= BOARD_STEP) {
-      const r = boardOne(B, st);
+    if (t - lastStep >= BOARD_STEP && st.q < st.queue.length) {
+      // 先頭の人が乗るバス(同じ色なら先に来たバス)が、まだ走ってくるところなら待つ
+      const col = st.queue[st.q]; let best = -1;
+      st.slots.forEach((x, i) => { if (x && B.buses[x.id].col === col && (best < 0 || x.t < st.slots[best].t)) best = i; });
+      const r = best >= 0 && !(S.arrivingSlots && S.arrivingSlots.has(best)) ? boardOne(B, st) : null;
       if (r) {
-        lastStep = t; drawStop(); changed();
+        lastStep = t;
+        const seat = r.full ? B.buses[r.id].cap - 1 : st.slots[r.slot].n - 1;
+        walkTo(r.slot, r.id, seat, col, r.full);
+        drawStop(true); changed();
         if (r.full) o.onEvent?.('full', r);
         if (isDone(st)) { S.doneMs = Math.max(1, elapsed()); drawTime(); changed(); o.onEvent?.('done', status()); }
         return;
       }
     }
+    if (S.arriving) return;
     if (isStuck(B, st)) { S.dead++; S.stuckUntil = t + STUCK_WAIT; S._lastStuckSec = -1; changed(); o.onEvent?.('stuck', status()); }
   }
   const timer = setInterval(tick, 40);
 
   // ---- じゃま ----
   function putCone() {
-    const free = []; for (let i = 0; i < SLOTS; i++) if (!st.slots[i] && st.cone !== i && !(S.arrivingSlots && S.arrivingSlots.has(i))) free.push(i);
+    const free = []; for (let i = 0; i < SLOTS; i++) if (!st.slots[i] && st.cone !== i && !S.pend.has(i) && !(S.arrivingSlots && S.arrivingSlots.has(i))) free.push(i);
     if (!free.length) { S.conePend = 1; return; }
     st.cone = free[free.length - 1]; S.coneUntil = now() + JAM_TIME.cone; drawStop(); changed();
   }
@@ -344,7 +548,7 @@ export function createGame(svg, o) {
     setWatch(p) { if (o.mode !== 'watch') return; const s2 = unpackState(B, p?.st); const same = s2.lot.join('') === st.lot.join(''); st = s2; S.doneMs = p?.done || 0; if (!same) drawBuses(); drawStop(); },
     refresh() { drawProg(); },
     elapsed,
-    destroy() { S.stopped = true; clearInterval(timer); removeEventListener('resize', onResize); svg.removeEventListener('pointerdown', onDown); svg.removeEventListener('pointermove', onMove); svg.innerHTML = ''; },
+    destroy() { S.stopped = true; clearInterval(timer); removeEventListener('resize', onResize); svg.removeEventListener('pointerdown', onDown); svg.removeEventListener('pointermove', onMove); svg.innerHTML = ''; bg.innerHTML = ''; fly.innerHTML = ''; qrow.innerHTML = ''; },
     // テスト用
     _tap: tap, _st: () => st, _S: S,
   };

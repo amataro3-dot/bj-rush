@@ -1,5 +1,5 @@
 // BJ RUSH の絵(SVG の文字を作る)。見本(muddys-notes の bj-rush/mock/common.js)と同じ描き方
-import { COLORS } from './board.js?v=1';
+import { COLORS } from './board.js?v=2';
 
 // [ふつう, 暗い, 明るい]
 export const PAL = {

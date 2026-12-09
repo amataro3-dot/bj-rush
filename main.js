@@ -1,8 +1,8 @@
 // BJ RUSH 画面の切りかえ・ひとり練習・対戦(ルーム)
-import { parseCode, randCode, normCode, makeBoard } from './board.js?v=1';
-import { thumbSvg } from './draw.js?v=1';
-import { createGame, diffName, fmtTime, JAM_KINDS } from './game.js?v=1';
-import { T, LANG, setLang, applyStatic } from './i18n.js?v=1';
+import { parseCode, randCode, normCode, makeBoard } from './board.js?v=2';
+import { thumbSvg } from './draw.js?v=2';
+import { createGame, diffName, fmtTime, JAM_KINDS } from './game.js?v=2';
+import { T, LANG, setLang, applyStatic } from './i18n.js?v=2';
 
 const $ = id => document.getElementById(id);
 const LS = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { } }, del: k => { try { localStorage.removeItem(k); } catch (e) { } } };
@@ -140,7 +140,7 @@ let myQuit = false;
 let progTimer = 0, progPend = null;
 
 async function ensureNet() {
-  if (!net) { net = await import('./net.js?v=1'); }
+  if (!net) { net = await import('./net.js?v=2'); }
   if (!uid) uid = await net.login();
 }
 function needName() { const n = myName(); if (!n) { toast(T('なまえを入れてください')); $('nm').focus(); return null; } LS.set('bj_name', n); return n; }
