@@ -104,3 +104,6 @@ table.res{width:100%;border-collapse:separate;border-spacing:0 3px;font-size:13p
 .solo small{display:block;font-size:10.5px;color:#c9b8a2}
 .solo b{font-size:20px;color:#eaffff}
 #toast{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);background:rgba(20,10,5,.92);border:1.5px solid #ffb84d;color:#fff;padding:8px 14px;border-radius:12px;font-size:13px;z-index:20;max-width:90vw;text-align:center}
+/* じゃまが来たときの大きなお知らせ */
+#gscr .jampop{transform-box:fill-box;transform-origin:50% 50%;animation:jampop 1.4s ease-out both}
+@keyframes jampop{0%{opacity:0;transform:scale(.6)}12%{opacity:1;transform:scale(1.06)}20%{transform:scale(1)}80%{opacity:1}100%{opacity:0}}

@@ -1,8 +1,8 @@
 // BJ RUSH 画面の切りかえ・ひとり練習・対戦(ルーム)
-import { parseCode, randCode, normCode, makeBoard } from './board.js?v=3';
-import { thumbSvg } from './draw.js?v=3';
-import { createGame, diffName, fmtTime, JAM_KINDS } from './game.js?v=3';
-import { T, LANG, setLang, applyStatic } from './i18n.js?v=3';
+import { parseCode, randCode, normCode, makeBoard } from './board.js?v=4';
+import { thumbSvg } from './draw.js?v=4';
+import { createGame, diffName, fmtTime, JAM_KINDS } from './game.js?v=4';
+import { T, LANG, setLang, applyStatic } from './i18n.js?v=4';
 
 const $ = id => document.getElementById(id);
 const LS = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { } }, del: k => { try { localStorage.removeItem(k); } catch (e) { } } };
@@ -140,7 +140,7 @@ let myQuit = false;
 let progTimer = 0, progPend = null;
 
 async function ensureNet() {
-  if (!net) { net = await import('./net.js?v=3'); }
+  if (!net) { net = await import('./net.js?v=4'); }
   if (!uid) uid = await net.login();
 }
 function needName() { const n = myName(); if (!n) { toast(T('なまえを入れてください')); $('nm').focus(); return null; } LS.set('bj_name', n); return n; }
@@ -357,6 +357,8 @@ function startRaceGame(gm, prev) {
     onPick: u => { const me = room.prog?.[uid]; if (me?.done) { watchUid = u; stopGame(); startWatch(room.game); } },
     onPause: () => openPause(),
     onEvent: raceEvent,
+    jam: () => !!room?.game?.jam,
+    onJam: sendJam,
   });
   if (prev) { game._S.bump = prev.bump || 0; game._S.dead = prev.dead || 0; }
   BackGuard.set('game', quitRace);
@@ -389,14 +391,17 @@ function raceEvent(type, d) {
     writeProg(d, true);
     net.runTransaction(net.R(`${rid}/game/endAt`), c => c || net.serverNow() + END_WAIT).catch(() => { });
     toast(T('クリア! {t}　名前を押すと観戦できます', { t: fmtTime(d.done) }), 4000);
-  } else if (type === 'full' && room?.game?.jam) sendJam();
+  }
 }
+// じゃまを1つ飛ばす(満員の出発 3台ごとに、game.js からよばれる)。飛ばしたら {k, to}、相手がいなければ null
 function sendJam() {
+  if (!room?.game?.jam) return null;
   const act = rankRows().filter(r => !r.done && !r.quit && !r.gone);
-  const i = act.findIndex(r => r.uid === uid); if (i < 0) return;
-  const tg = i > 0 ? act[i - 1] : act[1]; if (!tg) return;
+  const i = act.findIndex(r => r.uid === uid); if (i < 0) return null;
+  const tg = i > 0 ? act[i - 1] : act[1]; if (!tg) return null;
   const k = JAM_KINDS[Math.floor(Math.random() * JAM_KINDS.length)];
   net.set(net.R(`${rid}/jams/${tg.uid}/${net.serverNow()}_${uid.slice(0, 6)}`), { k, from: myName(), gid }).catch(() => { });
+  return { k, to: tg.name };
 }
 function quitRace() {
   myQuit = true;

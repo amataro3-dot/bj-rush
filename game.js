@@ -1,16 +1,20 @@
 // BJ RUSH ゲーム画面(ひとり練習・対戦・観戦で同じものを使う)
-import { SLOTS, newState, depart, boardOne, isDone, isStuck, blockerOf, usableFree, packState, unpackState, cellsOf } from './board.js?v=3';
-import { DEFS, bus, person, openBus, badge, star, cone, colOf } from './draw.js?v=3';
-import { T } from './i18n.js?v=3';
+import { SLOTS, newState, depart, boardOne, isDone, isStuck, blockerOf, usableFree, packState, unpackState, cellsOf } from './board.js?v=4';
+import { DEFS, bus, person, openBus, badge, star, cone, colOf } from './draw.js?v=4';
+import { T } from './i18n.js?v=4';
 
 export const BUMP_WAIT = 1000;   // ぶつかったら止まる
 export const STUCK_WAIT = 5000;  // 詰んだら待つ
 const BOARD_STEP = 130;          // 1人が列を出る間かく
 const WALK_MS = 420;             // 1人がバスまで歩く時間
 const JAM_WARN = 3000;           // じゃまが来る前のお知らせ
+export const JAM_EVERY = 3;      // 満員で出発したバスが何台で、じゃまが1つ飛ぶか
+const JAM_POP = 1400;            // じゃまが来たときの大きなお知らせ
+const JAM_SENT = 1800;           // じゃまを飛ばしたときのお知らせ
 export const JAM_KINDS = ['shuffle', 'cone', 'dark', 'police'];
 export const JAM_ICON = { shuffle: '🔀', cone: '🚧', dark: '🌙', police: '👮' };
 const JAM_TIME = { cone: 10000, dark: 5000, police: 5000 };
+const JAM_NAME = { shuffle: () => T('列のシャッフル'), cone: () => T('工事中のコーン'), dark: () => T('夜の停電'), police: () => T('交通整理') };
 const DIFF_NAME = { E: 'かんたん', N: 'ふつう', H: 'むずかしい' };
 export const diffName = d => T(DIFF_NAME[d]);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -18,11 +22,12 @@ const fmt = ms => { ms = Math.max(0, ms); const s = Math.floor(ms / 1000); retur
 export const fmtTime = fmt;
 
 // o: { B, mode:'solo'|'race'|'watch', now():ms, startAt, panel():[{uid,name,n,tot,me,done,dead,stuck,watching,gone}],
-//      onPick(uid), onPause(), onEvent(type,data), watchName }
+//      onPick(uid), onPause(), onEvent(type,data), watchName,
+//      jam():じゃまありか, onJam():飛ばしたじゃま {k, to} か null }
 export function createGame(svg, o) {
   const B = o.B;
   let st = newState(B);
-  const S = { gen: 0, walk: {}, pend: new Map(), bump: 0, dead: 0, doneMs: 0, paused: 0, pausedTotal: 0, frozen: 0, stuckUntil: 0, arriving: 0, endAt: 0, dark: 0, lock: -1, lockUntil: 0, coneUntil: 0, conePend: 0, warn: [], hits: [], stopped: false };
+  const S = { gen: 0, walk: {}, pend: new Map(), bump: 0, dead: 0, doneMs: 0, paused: 0, pausedTotal: 0, frozen: 0, stuckUntil: 0, arriving: 0, endAt: 0, dark: 0, lock: -1, lockUntil: 0, coneUntil: 0, conePend: 0, warn: [], hits: [], stopped: false, jamN: 0, sent: null, pop: null };
   let L = null; // 位置
   const now = () => o.now();
   const elapsed = () => o.mode === 'solo' ? (S.paused || now()) - o.startAt - S.pausedTotal : now() - o.startAt;
@@ -85,17 +90,19 @@ export function createGame(svg, o) {
     s += `<g id="gBuses"></g><g id="gFx"></g><g id="gMove"></g>`;
     s += `<mask id="dkm"><rect x="0" y="0" width="390" height="${H}" fill="#fff"/><circle id="dkc" cx="-200" cy="-200" r="58" fill="#000"/></mask>`;
     s += `<rect id="gDark" x="8" y="${roadY}" width="374" height="${roadH}" rx="16" fill="#05040a" opacity=".94" mask="url(#dkm)" style="display:none;pointer-events:none"/>`;
-    s += `<g id="gWarn"></g><g id="gOver"></g>`;
+    s += `<g id="gWarn"></g><g id="gOver"></g><g id="gJam" style="pointer-events:none"></g>`;
     // いちばん下
     const by = H - 38;
     s += `<g id="gPause" style="cursor:pointer"><rect x="12" y="${by}" width="44" height="30" rx="10" fill="#fff" stroke="#efcdb5" stroke-width="2"/><rect x="27" y="${by + 9}" width="4.5" height="12" rx="1.5" fill="#b8432a"/><rect x="36.5" y="${by + 9}" width="4.5" height="12" rx="1.5" fill="#b8432a"/></g>`;
     if (o.mode === 'watch') {
       s += `<rect x="62" y="${by - 2}" width="316" height="34" rx="12" fill="rgba(15,8,4,.7)" stroke="rgba(79,240,255,.55)"/><text x="72" y="${by + 13}" font-size="12.5" fill="#eaffff" id="gWatchTxt"></text><text x="72" y="${by + 27}" font-size="9.5" fill="#c9b8a2">${esc(T('上の名前を押すと切りかわる'))}</text>`;
     } else {
-      s += `<text x="378" y="${by + 19}" font-size="11.5" fill="#f6e7d3" text-anchor="end">${esc(T('バスをタップ → 向いている方へ出発'))}</text>`;
+      const mt = jamOn();
+      s += `<text x="378" y="${by + 19}" font-size="${mt ? 10.5 : 11.5}" fill="#f6e7d3" text-anchor="end">${esc(T('バスをタップ → 向いている方へ出発'))}</text>`;
+      if (mt) s += `<g id="gMeter"></g>`;
     }
     bg.innerHTML = bs; svg.innerHTML = s; fly.innerHTML = ''; qrow.innerHTML = '';
-    ['gTime', 'gProg', 'gQueue', 'gSlots', 'gBuses', 'gFx', 'gMove', 'gDark', 'gWarn', 'gOver', 'gWatchTxt', 'dkc'].forEach(k => g[k] = svg.querySelector('#' + k));
+    ['gTime', 'gProg', 'gQueue', 'gSlots', 'gBuses', 'gFx', 'gMove', 'gDark', 'gWarn', 'gOver', 'gJam', 'gMeter', 'gWatchTxt', 'dkc'].forEach(k => g[k] = svg.querySelector('#' + k));
     const pb = svg.querySelector('#gPause'); if (pb) pb.addEventListener('pointerdown', e => { e.preventDefault(); o.onPause?.(); });
     drawBuses(); drawStop(); drawProg(); drawTime(); drawFx();
   }
@@ -251,7 +258,39 @@ export function createGame(svg, o) {
       ov = `<rect x="8" y="${L.roadY}" width="374" height="${L.roadH}" rx="16" fill="rgba(10,5,2,.18)"/>`;
     }
     if (g.gOver._s !== ov) { g.gOver.innerHTML = ov; g.gOver._s = ov; }
+    drawJam(t);
     if (o.mode === 'watch' && g.gWatchTxt) { const s = '👁 ' + T('{name} の盤面を見ています', { name: o.watchName?.() || '' }); if (g.gWatchTxt.textContent !== s) g.gWatchTxt.textContent = s; }
+  }
+
+  // じゃま: 下のメーター(あと何台で飛ぶか)・飛ばしたとき・来たときの大きなお知らせ
+  function jamOn() { return o.mode === 'race' && !!o.jam?.(); }
+  function drawJam(t) {
+    if (g.gMeter) {
+      const by = L.H - 38, x = 66, lb = T('じゃま');
+      let m = `<rect x="${x - 4}" y="${by}" width="${S.sent && S.sent.until > t ? 112 : lb.length * (/[a-z]/i.test(lb) ? 6.6 : 11) + 18 + JAM_EVERY * 14}" height="30" rx="10" fill="rgba(40,8,20,.85)" stroke="#ff4fa3" stroke-opacity=".8"/>`;
+      if (S.sent && S.sent.until > t) {
+        const k = (t - S.sent.at) / 1000, blink = Math.floor(k * 5) % 2 ? .75 : 1;
+        m += `<text x="${x + 4}" y="${by + 20}" font-size="12" fill="#fff2f8" opacity="${blink}" filter="url(#glowP)">${JAM_ICON[S.sent.kind]} → ${esc(String(S.sent.to).slice(0, 5))}</text><text x="${x + 4}" y="${by + 20}" font-size="12" fill="#fff2f8" opacity="${blink}">${JAM_ICON[S.sent.kind]} → ${esc(String(S.sent.to).slice(0, 5))}</text>`;
+      } else {
+        const lw = lb.length * (/[a-z]/i.test(lb) ? 6.6 : 11);
+        m += `<text x="${x + 4}" y="${by + 19.5}" font-size="11" fill="#ffc2de">${esc(lb)}</text>`;
+        for (let i = 0; i < JAM_EVERY; i++) {
+          const cx = x + 4 + lw + 10 + i * 14, on = i < S.jamN;
+          m += `<circle cx="${cx}" cy="${by + 15}" r="5" fill="${on ? '#ff4fa3' : 'none'}" stroke="${on ? '#ffd0e6' : '#8a5a70'}" stroke-width="1.5"${on ? ' filter="url(#glowP)"' : ''}/>`;
+        }
+      }
+      if (g.gMeter._s !== m) { g.gMeter.innerHTML = m; g.gMeter._s = m; }
+    }
+    // 来たとき: 駐車場のまんなかに大きく
+    let p = '';
+    if (S.pop && t - S.pop.at < JAM_POP) {
+      const cy = L.roadY + L.roadH / 2, nm = JAM_NAME[S.pop.kind]();
+      p = `<g class="jampop" data-at="${S.pop.at}"><rect x="8" y="${cy - 62}" width="374" height="124" fill="rgba(40,8,20,.88)"/><rect x="8" y="${cy - 62}" width="374" height="3" fill="#ff4fa3" filter="url(#glowP)"/><rect x="8" y="${cy + 59}" width="374" height="3" fill="#ff4fa3" filter="url(#glowP)"/>`
+        + `<text x="195" y="${cy - 8}" font-size="46" text-anchor="middle">${JAM_ICON[S.pop.kind]}</text>`
+        + `<text x="195" y="${cy + 30}" font-size="26" font-weight="800" fill="#fff2f8" text-anchor="middle" filter="url(#glowP)">${esc(nm)}!</text><text x="195" y="${cy + 30}" font-size="26" font-weight="800" fill="#fff2f8" text-anchor="middle">${esc(nm)}!</text>`
+        + (S.pop.from ? `<text x="195" y="${cy + 50}" font-size="12.5" fill="#ffc2de" text-anchor="middle">${esc(T('{name} から', { name: S.pop.from }))}</text>` : '') + `</g>`;
+    }
+    if (g.gJam._s !== p) { g.gJam.innerHTML = p; g.gJam._s = p; }
   }
 
   // ---- 動き ----
@@ -503,7 +542,7 @@ export function createGame(svg, o) {
         const seat = r.full ? B.buses[r.id].cap - 1 : st.slots[r.slot].n - 1;
         walkTo(r.slot, r.id, seat, col, r.full);
         drawStop(true); changed();
-        if (r.full) o.onEvent?.('full', r);
+        if (r.full) { o.onEvent?.('full', r); countJam(t); }
         if (isDone(st)) { S.doneMs = Math.max(1, elapsed()); drawTime(); changed(); o.onEvent?.('done', status()); }
         return;
       }
@@ -514,14 +553,24 @@ export function createGame(svg, o) {
   const timer = setInterval(tick, 40);
 
   // ---- じゃま ----
+  // 満員で出発したバスを数えて、JAM_EVERY 台ごとに1つ飛ばす(詰んで最初からになっても、数はそのまま)
+  function countJam(t) {
+    if (!jamOn()) return;
+    S.jamN++;
+    if (S.jamN < JAM_EVERY) return;
+    S.jamN = 0;
+    const r = o.onJam?.();
+    if (r) S.sent = { kind: r.k, to: r.to, at: t, until: t + JAM_SENT };
+  }
   function putCone() {
     const free = []; for (let i = 0; i < SLOTS; i++) if (!st.slots[i] && st.cone !== i && !S.pend.has(i) && !(S.arrivingSlots && S.arrivingSlots.has(i))) free.push(i);
     if (!free.length) { S.conePend = 1; return; }
     st.cone = free[free.length - 1]; S.coneUntil = now() + JAM_TIME.cone; drawStop(); changed();
   }
-  function applyJam(kind) {
+  function applyJam(kind, from) {
     if (S.doneMs || S.stopped) return;
     const t = now();
+    S.pop = { kind, from, at: t };
     if (kind === 'shuffle') {
       const a = st.queue.slice(st.q, st.q + 6);
       for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
@@ -542,7 +591,7 @@ export function createGame(svg, o) {
   return {
     get B() { return B; },
     status,
-    jam(kind, from) { const at = now() + JAM_WARN; S.warn.push({ kind, from, at }); setTimeout(() => { S.warn = S.warn.filter(x => x.at !== at); applyJam(kind); }, JAM_WARN); },
+    jam(kind, from) { const at = now() + JAM_WARN; S.warn.push({ kind, from, at }); setTimeout(() => { S.warn = S.warn.filter(x => x.at !== at); applyJam(kind, from); }, JAM_WARN); },
     pause(on) { if (o.mode !== 'solo') return; if (on && !S.paused) S.paused = now(); else if (!on && S.paused) { S.pausedTotal += now() - S.paused; S.paused = 0; } },
     setEnd(at) { S.endAt = at || 0; },
     setWatch(p) { if (o.mode !== 'watch') return; const s2 = unpackState(B, p?.st); const same = s2.lot.join('') === st.lot.join(''); st = s2; S.doneMs = p?.done || 0; if (!same) drawBuses(); drawStop(); },
