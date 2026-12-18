@@ -1,6 +1,8 @@
 // BJ RUSH の言葉(日本語・English・한국어)。日本語 → [英語, 韓国語]
 // 言語は ?lang=ja|en|ko、なければ muddys-lang(サイト共通)、なければブラウザの言語
 export const I18N = {
+  "Muddy's Games トップ": ["Muddy's Games Home", "Muddy's Games 홈"],
+  "プライバシーポリシー": ["Privacy Policy", "개인정보처리방침"],
   "1ステージ早解き": ["1-stage race", "1스테이지 스피드전"],
   "1位がクリアしてから60秒で終了": ["Ends 60 s after the 1st clear", "1위가 클리어하고 60초 후 종료"],
   "{code} を消しますか？": ["Delete {code}?", "{code}을(를) 지울까요?"],
@@ -133,4 +135,8 @@ export function setLang(l) {
 export function applyStatic() {
   document.querySelectorAll('[data-t]').forEach(el => { el.dataset.ja ??= el.textContent; el.textContent = T(el.dataset.ja); });
   document.querySelectorAll('[data-ph]').forEach(el => { el.placeholder = T(el.dataset.ph); });
+  // サイトへのリンクも、その言語のページへ(日本語は /、英語は /en/、韓国語は /ko/)
+  const base = LANG === 'ja' ? '/' : '/' + LANG + '/';
+  document.querySelectorAll('a[data-home]').forEach(el => { el.href = base; });
+  document.querySelectorAll('a[data-priv]').forEach(el => { el.href = base + 'privacy.html'; });
 }

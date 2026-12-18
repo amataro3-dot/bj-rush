@@ -1,7 +1,7 @@
 // BJ RUSH ゲーム画面(ひとり練習・対戦・観戦で同じものを使う)
-import { SLOTS, newState, depart, boardOne, isDone, isStuck, blockerOf, usableFree, packState, unpackState, cellsOf } from './board.js?v=4';
-import { DEFS, bus, person, openBus, badge, star, cone, colOf } from './draw.js?v=4';
-import { T } from './i18n.js?v=4';
+import { SLOTS, newState, depart, boardOne, isDone, isStuck, blockerOf, usableFree, packState, unpackState, cellsOf } from './board.js?v=5';
+import { DEFS, bus, person, openBus, badge, star, cone, colOf } from './draw.js?v=5';
+import { T } from './i18n.js?v=5';
 
 export const BUMP_WAIT = 1000;   // ぶつかったら止まる
 export const STUCK_WAIT = 5000;  // 詰んだら待つ
